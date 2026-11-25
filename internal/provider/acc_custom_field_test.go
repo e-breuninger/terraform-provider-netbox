@@ -451,3 +451,31 @@ resource "netbox_tenant" "test" {
 		},
 	})
 }
+
+// NetBox validates custom field names case-insensitively (re.IGNORECASE on the model's validator),
+// so a name with uppercase letters is valid and must pass the provider's own validator.
+func TestAccNetboxCustomField_mixedCaseName(t *testing.T) {
+	testName := "Mixed_" + strings.ReplaceAll(testAccGetTestName("cf_case"), "-", "_")
+	config := fmt.Sprintf(`
+resource "netbox_custom_field" "test" {
+  name         = "%[1]s"
+  type         = "text"
+  object_types = ["dcim.cable"]
+}
+data "netbox_custom_field" "test" {
+  name = netbox_custom_field.test.name
+}`, testName)
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("netbox_custom_field.test", "name", testName),
+					resource.TestCheckResourceAttrPair("data.netbox_custom_field.test", "id", "netbox_custom_field.test", "id"),
+				),
+			},
+		},
+	})
+}
