@@ -1,5 +1,8 @@
 # terraform-provider-netbox
 
+> [!IMPORTANT]
+> This provider is in maintenance mode. NetBox Labs has released a public preview of the [official NetBox Labs terraform provider](https://github.com/netboxlabs/terraform-provider-netbox). See [#1070](https://github.com/e-breuninger/terraform-provider-netbox/issues/1070) for details and migration information.
+
 The Terraform Netbox provider is a plugin for Terraform that allows for the full lifecycle management of [Netbox](https://netboxlabs.com/docs/netbox/) resources.
 This provider is maintained by E. Breuninger.
 
