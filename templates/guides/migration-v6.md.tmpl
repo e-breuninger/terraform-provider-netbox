@@ -38,7 +38,11 @@ NOTE: consider using an AI tool for migrating a larger codebases, especially for
 
 Most resources need nothing. On the first plan, the provider converts the id to a number, drops attributes that no longer exist, and the refresh rewrites the state in the new shape.
 
-`netbox_device`, `netbox_virtual_machine` and `netbox_virtual_disk` have a new schema version. Their old state is upgraded by keeping only the id, and the refresh fills in everything else from NetBox.
+`netbox_device`, `netbox_virtual_machine`, `netbox_virtual_disk`, `netbox_vlan_group`, `netbox_custom_field`, `netbox_custom_field_choice_set` and `netbox_permission` have a new schema version. Their old state is upgraded by keeping only the id, and the refresh fills in everything else from NetBox. This covers the attributes whose shape changed (`vid_ranges`, `extra_choices`) and the unset `default` and `constraints` that 5.x stored as `""`, which is not valid JSON.
+
+As a consequence, a plan with `-refresh=false` shows every attribute of these resources as changing on the first run; plan with the refresh enabled, which is the default.
+
+`netbox_cable` needs nothing either: the `a_termination` and `b_termination` blocks no longer exist and are dropped, and the refresh fills in `a_side` and `b_side`, see [the first plan](#the-first-plan).
 
 ### What must be re-imported
 
@@ -47,26 +51,21 @@ The state of the following resources cannot be read by 6.0. Remove it with `terr
 | 5.x resource | Why | 6.0 resource and import id |
 | --- | --- | --- |
 | `netbox_interface` | renamed | `netbox_virtual_machine_interface`, `<interface id>` |
-| `netbox_cable` | `a_termination`/`b_termination` became `a_side`/`b_side` | `netbox_cable`, `<cable id>` |
-| `netbox_vlan_group` | `vid_ranges` became a list of objects | `netbox_vlan_group`, `<vlan group id>` |
-| `netbox_custom_field_choice_set` | `extra_choices` became a list of objects | `netbox_custom_field_choice_set`, `<choice set id>` |
-| `netbox_custom_field` | an unset `default` is stored as `""`, which is not valid JSON | `netbox_custom_field`, `<custom field id>` |
-| `netbox_permission` | an unset `constraints` is stored as `""`, which is not valid JSON | `netbox_permission`, `<permission id>` |
 
 `netbox_device_primary_ip` and `netbox_primary_ip` need only the `terraform state rm`. A primary IP is a setting of its device or virtual machine, not an object of its own, so remove the old entry and let the next apply create `netbox_primary_ip` again: it sets the primary IP the device or virtual machine already has. Importing works too, with `device/<device id>/<4 or 6>` or `vm/<virtual machine id>/<4 or 6>` as the id; the IP version can be left out when only one primary IP is set.
 
 A resource that still fails to load shows `Unable to Read Previously Saved State` or `Invalid JSON String Value` in the plan; re-import it the same way.
 
-The ids are in the copy of the state, e.g. for every VLAN group:
+The ids are in the copy of the state, e.g. for every interface:
 
 ```shell
-jq -r '.resources[] | select(.type == "netbox_vlan_group") | .name as $name | .instances[] | "\($name) \(.attributes.id)"' pre-6.0.tfstate
+jq -r '.resources[] | select(.type == "netbox_interface") | .name as $name | .instances[] | "\($name) \(.attributes.id)"' pre-6.0.tfstate
 ```
 
-Remove the old entry, then import it with an import block next to the resource, or with `terraform import netbox_vlan_group.office 42`:
+Remove the old entry, then import it with an import block next to the resource, or with `terraform import netbox_virtual_machine_interface.eth0 42`:
 
 ```shell
-terraform state rm netbox_vlan_group.office
+terraform state rm netbox_interface.eth0
 ```
 
 {{ tffile "examples/guides/migration/import.tf" }}
@@ -236,6 +235,7 @@ A 5.x configuration rewritten for 6.0 typically plans the following on its first
 - **`is_full_depth` changing from `false` to `true`** on device types that do not set it, see [changed defaults](#changed-defaults).
 - **Deprecation warnings** for attributes still using their 5.x names.
 - **Counts such as `device_count` as `(known after apply)`** on objects that are updated anyway.
+- **Reordered cable terminations.** A `netbox_cable` with several terminations on one side may plan an update of `a_side` or `b_side` that only changes the order of the ids: the refresh reads them in NetBox's order, as the 5.x state holds no 6.0 order to keep. Applying it sets the same terminations again, and the next plan is empty.
 
 A planned replacement or creation of an object that already exists in NetBox means that its state did not carry over: import it as described in [state](#state) instead of applying. The exception is `netbox_primary_ip`, whose creation just sets the primary IP again.
 
@@ -243,8 +243,8 @@ A planned replacement or creation of an object that already exists in NetBox mea
 
 | Message | Cause | Fix |
 | --- | --- | --- |
-| `Unable to Read Previously Saved State` | the 5.x state does not match the 6.0 schema | `terraform state rm`, then import, see [state](#state) |
-| `Invalid JSON String Value` | an unset JSON attribute stored as `""` by 5.x | `terraform state rm`, then import |
+| `Unable to Read Previously Saved State` | the 5.x state does not match the 6.0 schema | upgrade to the latest 6.x, or `terraform state rm`, then import, see [state](#state) |
+| `Invalid JSON String Value` | an unset JSON attribute stored as `""` by 5.x | upgrade to the latest 6.x, or `terraform state rm`, then import |
 | `no schema available for netbox_interface` | a 5.x resource type without a 6.0 counterpart | `terraform state rm`, then import as the new type |
 | `An argument named "..." is not expected here` | a removed or renamed attribute | see [configuration changes](#configuration-changes) |
 | `Blocks of type "filter" are not expected here` | a 5.x `filter` block | use `filters`, see [data sources](#data-sources) |

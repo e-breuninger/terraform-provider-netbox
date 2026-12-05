@@ -1,12 +1,11 @@
-# Re-imports a VLAN group whose 5.x state was removed with `terraform state rm`.
-resource "netbox_vlan_group" "office" {
-  name = "office"
-  vid_ranges = [
-    { start = 100, end = 199 },
-  ]
+# Re-imports a 5.x netbox_interface, removed with `terraform state rm`, as the
+# netbox_virtual_machine_interface it now is.
+resource "netbox_virtual_machine_interface" "eth0" {
+  virtual_machine_id = 7
+  name               = "eth0"
 }
 
 import {
-  to = netbox_vlan_group.office
+  to = netbox_virtual_machine_interface.eth0
   id = "42"
 }

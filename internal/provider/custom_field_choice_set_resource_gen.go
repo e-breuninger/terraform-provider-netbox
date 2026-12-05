@@ -4,9 +4,11 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 
+	"github.com/e-breuninger/terraform-provider-netbox/internal/conv"
 	"github.com/e-breuninger/terraform-provider-netbox/internal/netboxapi"
 	"github.com/fbreckle/go-netbox/netbox/client/extras"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -23,10 +25,11 @@ import (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = (*customFieldChoiceSetResource)(nil)
-	_ resource.ResourceWithConfigure   = (*customFieldChoiceSetResource)(nil)
-	_ resource.ResourceWithImportState = (*customFieldChoiceSetResource)(nil)
-	_ resource.ResourceWithModifyPlan  = (*customFieldChoiceSetResource)(nil)
+	_ resource.Resource                 = (*customFieldChoiceSetResource)(nil)
+	_ resource.ResourceWithConfigure    = (*customFieldChoiceSetResource)(nil)
+	_ resource.ResourceWithImportState  = (*customFieldChoiceSetResource)(nil)
+	_ resource.ResourceWithUpgradeState = (*customFieldChoiceSetResource)(nil)
+	_ resource.ResourceWithModifyPlan   = (*customFieldChoiceSetResource)(nil)
 )
 
 // NewCustomFieldChoiceSetResource returns a new custom_field_choice_set resource.
@@ -42,8 +45,51 @@ func (r *customFieldChoiceSetResource) Metadata(ctx context.Context, req resourc
 	resp.TypeName = req.ProviderTypeName + "_custom_field_choice_set"
 }
 
+// UpgradeState upgrades any prior schema version by keeping only the id; the refresh that
+// follows a plan repopulates every other attribute from the API. That deliberately also accepts
+// state this provider never wrote — e.g. a migration from another provider via
+// `terraform state replace-provider` — whose attribute layout is unknown here.
+func (r *customFieldChoiceSetResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
+	up := resource.StateUpgrader{
+		StateUpgrader: func(ctx context.Context, req resource.UpgradeStateRequest, resp *resource.UpgradeStateResponse) {
+			var prior struct {
+				ID any `json:"id"`
+			}
+			if req.RawState == nil || json.Unmarshal(req.RawState.JSON, &prior) != nil || prior.ID == nil {
+				resp.Diagnostics.AddError("Unable to upgrade the prior state", "The prior state carries no id.")
+				return
+			}
+			var id int64
+			switch v := prior.ID.(type) {
+			case float64:
+				id = int64(v)
+			case string:
+				parsed, err := strconv.ParseInt(v, 10, 64)
+				if err != nil {
+					resp.Diagnostics.AddError("Unable to upgrade the prior state", fmt.Sprintf("The prior state's id %q is not a number.", v))
+					return
+				}
+				id = parsed
+			default:
+				resp.Diagnostics.AddError("Unable to upgrade the prior state", fmt.Sprintf("The prior state's id has unexpected type %T.", v))
+				return
+			}
+			var sr resource.SchemaResponse
+			r.Schema(ctx, resource.SchemaRequest{}, &sr)
+			obj := conv.IDOnlyObject(ctx, sr.Schema.Type().(types.ObjectType), "id", types.Int64Value(id))
+			resp.Diagnostics.Append(resp.State.Set(ctx, obj)...)
+		},
+	}
+	out := map[int64]resource.StateUpgrader{}
+	for v := int64(0); v < 1; v++ {
+		out[v] = up
+	}
+	return out
+}
+
 func (r *customFieldChoiceSetResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
+		Version:     1,
 		Description: ":meta:subcategory:Extras:A NetBox custom field choice set (extras.customfieldchoiceset).\n\nFrom the [official documentation](https://docs.netbox.dev/en/stable/models/extras/customfieldchoiceset/):\n\nSingle- and multi-selection custom fields must define a set of valid choices from which the user may choose when defining the field value. These choices are defined as sets that may be reused among multiple custom fields.\n\nA choice set must define a base choice set and/or a set of arbitrary extra choices.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.Int64Attribute{
