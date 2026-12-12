@@ -62,7 +62,7 @@ func (r *customFieldResource) Schema(ctx context.Context, req resource.SchemaReq
 				Description: "Internal field name (also the key in custom_fields).",
 				Validators: []validator.String{
 					stringvalidator.LengthBetween(1, 50),
-					stringvalidator.RegexMatches(regexp.MustCompile(`^[a-z0-9_]+$`), ""),
+					stringvalidator.RegexMatches(regexp.MustCompile(`(?i)^[a-z0-9_]+$`), ""),
 				},
 			},
 			"object_types": schema.SetAttribute{
