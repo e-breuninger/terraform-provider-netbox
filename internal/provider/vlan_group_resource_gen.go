@@ -4,6 +4,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -26,10 +27,11 @@ import (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = (*vlanGroupResource)(nil)
-	_ resource.ResourceWithConfigure   = (*vlanGroupResource)(nil)
-	_ resource.ResourceWithImportState = (*vlanGroupResource)(nil)
-	_ resource.ResourceWithModifyPlan  = (*vlanGroupResource)(nil)
+	_ resource.Resource                 = (*vlanGroupResource)(nil)
+	_ resource.ResourceWithConfigure    = (*vlanGroupResource)(nil)
+	_ resource.ResourceWithImportState  = (*vlanGroupResource)(nil)
+	_ resource.ResourceWithUpgradeState = (*vlanGroupResource)(nil)
+	_ resource.ResourceWithModifyPlan   = (*vlanGroupResource)(nil)
 )
 
 // NewVlanGroupResource returns a new vlan_group resource.
@@ -45,8 +47,51 @@ func (r *vlanGroupResource) Metadata(ctx context.Context, req resource.MetadataR
 	resp.TypeName = req.ProviderTypeName + "_vlan_group"
 }
 
+// UpgradeState upgrades any prior schema version by keeping only the id; the refresh that
+// follows a plan repopulates every other attribute from the API. That deliberately also accepts
+// state this provider never wrote — e.g. a migration from another provider via
+// `terraform state replace-provider` — whose attribute layout is unknown here.
+func (r *vlanGroupResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
+	up := resource.StateUpgrader{
+		StateUpgrader: func(ctx context.Context, req resource.UpgradeStateRequest, resp *resource.UpgradeStateResponse) {
+			var prior struct {
+				ID any `json:"id"`
+			}
+			if req.RawState == nil || json.Unmarshal(req.RawState.JSON, &prior) != nil || prior.ID == nil {
+				resp.Diagnostics.AddError("Unable to upgrade the prior state", "The prior state carries no id.")
+				return
+			}
+			var id int64
+			switch v := prior.ID.(type) {
+			case float64:
+				id = int64(v)
+			case string:
+				parsed, err := strconv.ParseInt(v, 10, 64)
+				if err != nil {
+					resp.Diagnostics.AddError("Unable to upgrade the prior state", fmt.Sprintf("The prior state's id %q is not a number.", v))
+					return
+				}
+				id = parsed
+			default:
+				resp.Diagnostics.AddError("Unable to upgrade the prior state", fmt.Sprintf("The prior state's id has unexpected type %T.", v))
+				return
+			}
+			var sr resource.SchemaResponse
+			r.Schema(ctx, resource.SchemaRequest{}, &sr)
+			obj := conv.IDOnlyObject(ctx, sr.Schema.Type().(types.ObjectType), "id", types.Int64Value(id))
+			resp.Diagnostics.Append(resp.State.Set(ctx, obj)...)
+		},
+	}
+	out := map[int64]resource.StateUpgrader{}
+	for v := int64(0); v < 1; v++ {
+		out[v] = up
+	}
+	return out
+}
+
 func (r *vlanGroupResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
+		Version:     1,
 		Description: ":meta:subcategory:IP Address Management (IPAM):A VLAN group (ipam.vlan-group).\n\nFrom the [official documentation](https://netboxlabs.com/docs/netbox/models/ipam/vlangroup/):\n\n> VLAN groups can be used to organize [VLANs](https://netboxlabs.com/docs/netbox/models/ipam/vlan/) within NetBox. Each VLAN group can be scoped to a particular [region](https://netboxlabs.com/docs/netbox/models/dcim/region/), [site group](https://netboxlabs.com/docs/netbox/models/dcim/sitegroup/), [site](https://netboxlabs.com/docs/netbox/models/dcim/sitegroup/), [location](https://netboxlabs.com/docs/netbox/models/dcim/location/), [rack](https://netboxlabs.com/docs/netbox/models/dcim/rack/), [cluster group](https://netboxlabs.com/docs/netbox/models/virtualization/clustergroup/), or [cluster](https://netboxlabs.com/docs/netbox/models/virtualization/cluster/). Member VLANs will be available for assignment to devices and/or virtual machines within the specified scope.\n>\n> Groups can also be used to enforce uniqueness: Each VLAN within a group must have a unique ID and name. VLANs which are not assigned to a group may have overlapping names and IDs (including VLANs which belong to a common site). For example, two VLANs with ID 123 may be created, but they cannot both be assigned to the same group.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.Int64Attribute{

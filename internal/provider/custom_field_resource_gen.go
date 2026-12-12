@@ -4,10 +4,12 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
 
+	"github.com/e-breuninger/terraform-provider-netbox/internal/conv"
 	"github.com/e-breuninger/terraform-provider-netbox/internal/netboxapi"
 	"github.com/fbreckle/go-netbox/netbox/client/extras"
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
@@ -27,10 +29,11 @@ import (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = (*customFieldResource)(nil)
-	_ resource.ResourceWithConfigure   = (*customFieldResource)(nil)
-	_ resource.ResourceWithImportState = (*customFieldResource)(nil)
-	_ resource.ResourceWithModifyPlan  = (*customFieldResource)(nil)
+	_ resource.Resource                 = (*customFieldResource)(nil)
+	_ resource.ResourceWithConfigure    = (*customFieldResource)(nil)
+	_ resource.ResourceWithImportState  = (*customFieldResource)(nil)
+	_ resource.ResourceWithUpgradeState = (*customFieldResource)(nil)
+	_ resource.ResourceWithModifyPlan   = (*customFieldResource)(nil)
 )
 
 // NewCustomFieldResource returns a new custom_field resource.
@@ -46,8 +49,51 @@ func (r *customFieldResource) Metadata(ctx context.Context, req resource.Metadat
 	resp.TypeName = req.ProviderTypeName + "_custom_field"
 }
 
+// UpgradeState upgrades any prior schema version by keeping only the id; the refresh that
+// follows a plan repopulates every other attribute from the API. That deliberately also accepts
+// state this provider never wrote — e.g. a migration from another provider via
+// `terraform state replace-provider` — whose attribute layout is unknown here.
+func (r *customFieldResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
+	up := resource.StateUpgrader{
+		StateUpgrader: func(ctx context.Context, req resource.UpgradeStateRequest, resp *resource.UpgradeStateResponse) {
+			var prior struct {
+				ID any `json:"id"`
+			}
+			if req.RawState == nil || json.Unmarshal(req.RawState.JSON, &prior) != nil || prior.ID == nil {
+				resp.Diagnostics.AddError("Unable to upgrade the prior state", "The prior state carries no id.")
+				return
+			}
+			var id int64
+			switch v := prior.ID.(type) {
+			case float64:
+				id = int64(v)
+			case string:
+				parsed, err := strconv.ParseInt(v, 10, 64)
+				if err != nil {
+					resp.Diagnostics.AddError("Unable to upgrade the prior state", fmt.Sprintf("The prior state's id %q is not a number.", v))
+					return
+				}
+				id = parsed
+			default:
+				resp.Diagnostics.AddError("Unable to upgrade the prior state", fmt.Sprintf("The prior state's id has unexpected type %T.", v))
+				return
+			}
+			var sr resource.SchemaResponse
+			r.Schema(ctx, resource.SchemaRequest{}, &sr)
+			obj := conv.IDOnlyObject(ctx, sr.Schema.Type().(types.ObjectType), "id", types.Int64Value(id))
+			resp.Diagnostics.Append(resp.State.Set(ctx, obj)...)
+		},
+	}
+	out := map[int64]resource.StateUpgrader{}
+	for v := int64(0); v < 1; v++ {
+		out[v] = up
+	}
+	return out
+}
+
 func (r *customFieldResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
+		Version:     1,
 		Description: ":meta:subcategory:Extras:A NetBox custom field definition (extras.customfield). Values are set per object via the custom_fields attribute.\n\nFrom the [official documentation](https://docs.netbox.dev/en/stable/customization/custom-fields/#custom-fields):\n\n> Each model in NetBox is represented in the database as a discrete table, and each attribute of a model exists as a column within its table. For example, sites are stored in the dcim_site table, which has columns named name, facility, physical_address, and so on. As new attributes are added to objects throughout the development of NetBox, tables are expanded to include new rows.\n>\n> However, some users might want to store additional object attributes that are somewhat esoteric in nature, and that would not make sense to include in the core NetBox database schema. For instance, suppose your organization needs to associate each device with a ticket number correlating it with an internal support system record. This is certainly a legitimate use for NetBox, but it's not a common enough need to warrant including a field for every NetBox installation. Instead, you can create a custom field to hold this data.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.Int64Attribute{
