@@ -6,7 +6,7 @@ require (
 	github.com/fbreckle/go-netbox v0.0.0-20260902215355-606723685426
 	github.com/fbreckle/terraform-plugin-docs v0.0.0-20260429135736-129015b65b3b
 	github.com/go-openapi/runtime v0.33.5
-	github.com/go-openapi/strfmt v0.27.5
+	github.com/go-openapi/strfmt v0.28.0
 	github.com/hashicorp/terraform-plugin-framework v1.19.0
 	github.com/hashicorp/terraform-plugin-framework-jsontypes v0.2.0
 	github.com/hashicorp/terraform-plugin-framework-validators v0.19.0
